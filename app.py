@@ -1,5 +1,6 @@
 # Gradio app for the early warning model (Random Forest from the notebook)
 import os
+import math
 import itertools
 import zipfile
 import urllib.request
@@ -13,14 +14,13 @@ from sklearn.model_selection import StratifiedGroupKFold
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
-basic_features = ['age', 'Medu', 'Fedu', 'traveltime', 'studytime', 'failures', 'famrel',
-                  'freetime', 'goout', 'Dalc', 'Walc', 'health']
-# School is not used, because the model should not depend on one school
-categorical_features = ['sex', 'address', 'famsize', 'Pstatus', 'Mjob', 'Fjob', 'reason', 'guardian',
-                        'schoolsup', 'famsup', 'paid', 'activities', 'nursery', 'higher', 'internet', 'romantic']
+# 7 simple inputs and 3 about the family (Medu and Fedu are mother's and father's education).
+# The notebook shows that the other inputs do not make the model better
+basic_features = ['failures', 'age', 'studytime', 'goout', 'Medu', 'Fedu']
+categorical_features = ['higher', 'schoolsup', 'paid', 'guardian']
 all_features = basic_features + categorical_features
-# These can be left empty in the app
-optional_features = ['subject', 'G1', 'G2']
+# These can be left empty in the app. G1 is the earlier mark in the form
+optional_features = ['subject', 'G1']
 
 
 def load_data():
@@ -53,16 +53,14 @@ def find_student_id(df):
 
 
 def make_model(optional):
-    number_cols = basic_features + [col for col in optional if col != 'subject']
+    number_cols = basic_features + [col for col in optional if col == 'G1']
     text_cols = categorical_features + [col for col in optional if col == 'subject']
     preprocess = ColumnTransformer([
         ('scaler', StandardScaler(), number_cols),
         ('encoder', OneHotEncoder(drop='if_binary', handle_unknown='ignore', sparse_output=False), text_cols),
     ])
-    # With grades, every split checks 30% of the inputs, so G1 and G2 are not lost among the other inputs
-    max_features = 0.3 if 'G1' in optional or 'G2' in optional else 'sqrt'
-    # Settings from the tuning in the notebook
-    rf_model = RandomForestClassifier(n_estimators=300, max_depth=4, min_samples_leaf=10, max_features=max_features,
+    # Same settings as the app tests in the notebook
+    rf_model = RandomForestClassifier(n_estimators=300, max_depth=4, min_samples_leaf=10, max_features=0.5,
                                       class_weight='balanced', random_state=42)
     return Pipeline([('preprocess', preprocess), ('model', rf_model)])
 
@@ -72,6 +70,9 @@ merge_df['fail'] = (merge_df['G3'] < 10).astype(int)
 
 # models.joblib has the trained models and the test students. Delete this file to train again
 saved = joblib.load('models.joblib') if os.path.exists('models.joblib') else None
+if saved and saved.get('features') != all_features:
+    # The file is from an older version with other inputs, so train again
+    saved = None
 if saved:
     test_index = saved['test_index']
 else:
@@ -81,7 +82,7 @@ else:
 train_df = merge_df.drop(index=test_index)
 test_df = merge_df.iloc[test_index].reset_index(drop=True)
 
-# One model for every mix of optional inputs, for example no grades, only G1, or subject + G1 + G2
+# One model for every mix of optional inputs: none, subject, mark, subject + mark
 if saved:
     models = saved['models']
 else:
@@ -90,18 +91,14 @@ else:
         for optional in itertools.combinations(optional_features, size):
             models[optional] = make_model(optional)
             models[optional].fit(train_df[all_features + list(optional)], train_df['fail'])
-    joblib.dump({'models': models, 'test_index': test_index}, 'models.joblib', compress=3)
+    joblib.dump({'models': models, 'test_index': test_index, 'features': all_features}, 'models.joblib', compress=3)
 
 # Average of 25 tests: (how many of 100 flagged students failed, how many of 100 not flagged students failed)
 test_results = {
-    (): (46, 14),
-    ('subject',): (45, 12),
-    ('G1',): (58, 3),
-    ('G2',): (73, 3),
-    ('subject', 'G1'): (59, 2),
-    ('subject', 'G2'): (73, 3),
-    ('G1', 'G2'): (72, 3),
-    ('subject', 'G1', 'G2'): (73, 2),
+    (): (49, 13),
+    ('subject',): (42, 10),
+    ('G1',): (59, 3),
+    ('subject', 'G1'): (60, 2),
 }
 
 
@@ -109,76 +106,128 @@ def get_risk(df, optional):
     return models[optional].predict_proba(df[all_features + list(optional)])[:, 1]
 
 
-# Every input: label and choices as (text on screen, value in the data)
+# Choices as (text on screen, value in the data)
 yes_no = [('Yes', 'yes'), ('No', 'no')]
-low_high = [('1 - very low', 1), ('2', 2), ('3', 3), ('4', 4), ('5 - very high', 5)]
-education = [('None', 0), ('Primary (4th grade)', 1), ('5th to 9th grade', 2), ('Secondary', 3), ('Higher education', 4)]
-jobs = [('Teacher', 'teacher'), ('Health care', 'health'), ('Civil services', 'services'),
-        ('At home', 'at_home'), ('Other', 'other')]
+rating = [('1', 1), ('2', 2), ('3', 3), ('4', 4), ('5', 5)]
+education = [('None', 0), ('Primary (up to class 4)', 1), ('Class 5 to 9', 2), ('Secondary (school finished)', 3), ('Higher (university)', 4)]
 
-grades = [('Not known yet', 'none')] + [(str(grade), grade) for grade in range(21)]
+# Typed numbers: label, help text, smallest, biggest, whole number only
+number_inputs = {
+    'mark': ('Earlier mark', 'For example your mid-term mark', 0, 1000, False),
+    'out_of': ('Out of', 'For example 100', 1, 1000, False),
+    'pass_mark': ('Pass mark', 'For example 33 or 40', 0, 1000, False),
+    'age': ('Age', '15 to 22', 15, 22, True),
+    'failures': ('Classes failed before', '0 to 10, 0 if none', 0, 10, True),
+    'studytime': ('Study hours per week', '0 to 80', 0, 80, False),
+}
+mark_names = ['mark', 'out_of', 'pass_mark']
+study_numbers = ['age', 'failures', 'studytime']
 
-optional_inputs = {
-    'subject': ('Subject', [('Not selected', 'none'), ('Maths', 'math'), ('Portuguese', 'por')]),
-    'G1': ('First period grade (G1)', grades),
-    'G2': ('Second period grade (G2)', grades),
+# Buttons and lists: label, help text and choices
+choice_inputs = {
+    'higher': ('Wants higher education', None, yes_no),
+    'paid': ('Extra paid classes in this subject', None, yes_no),
+    'schoolsup': ('Extra support from school', None, yes_no),
+    'goout': ('Going out with friends', 'Rating: 1 = very little, 5 = very often', rating),
+    'guardian': ('Main guardian', 'Who mainly takes care of the student', [('Mother', 'mother'), ('Father', 'father'), ('Other', 'other')]),
+    'Medu': ("Mother's education", 'Highest level finished', education),
+    'Fedu': ("Father's education", 'Highest level finished', education),
 }
-main_inputs = {
-    'failures': ('Past class failures', [('0', 0), ('1', 1), ('2', 2), ('3 or more', 3)]),
-    'age': ('Age', [(str(age), age) for age in range(15, 23)]),
-    'studytime': ('Weekly study time', [('Less than 2 hours', 1), ('2 to 5 hours', 2), ('5 to 10 hours', 3), ('More than 10 hours', 4)]),
-    'goout': ('Going out with friends', low_high),
-    'higher': ('Wants higher education', yes_no),
-    'schoolsup': ('Extra school support', yes_no),
-    'paid': ('Extra paid classes', yes_no),
-}
-family_inputs = {
-    'Medu': ("Mother's education", education),
-    'Fedu': ("Father's education", education),
-    'Mjob': ("Mother's job", jobs),
-    'Fjob': ("Father's job", jobs),
-    'guardian': ('Guardian', [('Mother', 'mother'), ('Father', 'father'), ('Other', 'other')]),
-    'famsize': ('Family size', [('3 or less', 'LE3'), ('More than 3', 'GT3')]),
-    'Pstatus': ('Parents live', [('Together', 'T'), ('Apart', 'A')]),
-    'famrel': ('Family relationship', [('1 - very bad', 1), ('2', 2), ('3', 3), ('4', 4), ('5 - excellent', 5)]),
-    'famsup': ('Family helps with study', yes_no),
-}
-other_inputs = {
-    'reason': ('Reason to choose school', [('Close to home', 'home'), ('Reputation', 'reputation'), ('Course', 'course'), ('Other', 'other')]),
-    'sex': ('Sex', [('Female', 'F'), ('Male', 'M')]),
-    'address': ('Home area', [('Urban', 'U'), ('Rural', 'R')]),
-    'traveltime': ('Travel time to school', [('Less than 15 min', 1), ('15 to 30 min', 2), ('30 min to 1 hour', 3), ('More than 1 hour', 4)]),
-    'freetime': ('Free time after school', low_high),
-    'activities': ('Extra activities', yes_no),
-    'nursery': ('Went to nursery school', yes_no),
-    'internet': ('Internet at home', yes_no),
-    'romantic': ('In a relationship', yes_no),
-    'health': ('Health', [('1 - very bad', 1), ('2', 2), ('3', 3), ('4', 4), ('5 - very good', 5)]),
-    'Dalc': ('Workday alcohol use', low_high),
-    'Walc': ('Weekend alcohol use', low_high),
-}
-input_names = list(optional_inputs) + list(main_inputs) + list(family_inputs) + list(other_inputs)
+family_names = ['guardian', 'Medu', 'Fedu']
+input_names = ['no_mark'] + mark_names + ['subject'] + study_numbers + list(choice_inputs)
+
+
+def check_number(name, value):
+    # Return the problem as text, or None if the number is fine
+    label, _, smallest, biggest, whole = number_inputs[name]
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return f'**{label}** must be a number.'
+    if name == 'age' and not smallest <= value <= biggest:
+        return f'**{label}** must be {smallest} to {biggest}. The model only learned from students of this age, so it cannot check others.'
+    if not smallest <= value <= biggest:
+        return f'**{label}** must be {smallest} to {biggest}.'
+    if whole and value != int(value):
+        return f'**{label}** must be a whole number.'
+
+
+def find_problems(student):
+    # Find every problem at once, so the user can fix all of them together
+    numbers = [name for name in number_inputs if not student['no_mark'] or name not in mark_names]
+    labels = {name: number_inputs[name][0] for name in numbers}
+    labels.update({name: choice_inputs[name][0] for name in choice_inputs})
+
+    problems = []
+    empty = [labels[name] for name in input_names if name in labels and student[name] is None]
+    if empty:
+        problems.append(f"Not filled yet: **{', '.join(empty)}**.")
+    if any(number_inputs[name][0] in empty for name in mark_names):
+        problems.append("No earlier mark? Tick **I don't have a mark yet**.")
+    wrong = {name: check_number(name, student[name]) for name in numbers if student[name] is not None}
+    problems += [problem for problem in wrong.values() if problem]
+
+    # Check the three mark boxes together only if each one is fine alone
+    if not student['no_mark'] and all(name in wrong and not wrong[name] for name in mark_names):
+        if student['mark'] > student['out_of']:
+            problems.append('**Earlier mark** cannot be more than **Out of**.')
+        if not 0 < student['pass_mark'] < student['out_of']:
+            problems.append('**Pass mark** must be more than 0 and less than **Out of**.')
+    return problems
+
+
+def mark_to_20(mark, out_of, pass_mark):
+    # The data uses marks from 0 to 20 with 10 as pass, so the pass mark becomes 10
+    if mark < pass_mark:
+        # A failing mark stays below 10, for example 32 of 100 with pass mark 33 becomes 9
+        return min(9, math.floor(round(10 * mark / pass_mark, 6)))
+    return math.floor(round(10 + 10 * (mark - pass_mark) / (out_of - pass_mark), 6))
+
+
+def make_model_inputs(student):
+    # Change the answers to the same form as the data
+    row = {name: student[name] for name in choice_inputs}
+    row['age'] = int(student['age'])
+    row['failures'] = min(int(student['failures']), 3)
+    # Less than 2, 2 to 5, 5 to 10, more than 10 hours
+    hours = student['studytime']
+    row['studytime'] = 1 if hours < 2 else 2 if hours <= 5 else 3 if hours <= 10 else 4
+    if student['subject'] in ['math', 'por']:
+        row['subject'] = student['subject']
+    if not student['no_mark']:
+        row['G1'] = mark_to_20(student['mark'], student['out_of'], student['pass_mark'])
+    return row
 
 
 def predict(real_student, *values):
     student = dict(zip(input_names, values))
+    problems = find_problems(student)
+    if problems:
+        return '## Please fix this first\n' + '\n'.join(f'- {problem}' for problem in problems)
+
     # Use the model that matches the optional inputs the user filled
-    optional = tuple(name for name in optional_features if student[name] != 'none')
-    score = get_risk(pd.DataFrame([student]), optional)[0]
+    row = make_model_inputs(student)
+    optional = tuple(name for name in optional_features if name in row)
+    score = get_risk(pd.DataFrame([row]), optional)[0]
     flagged = score >= 0.5
     flagged_failed, not_flagged_failed = test_results[optional]
-    used = ' + '.join(optional) if optional else 'none'
 
     if flagged:
-        result = f'## Flagged: may need support\nWhen tested on unseen students, about {flagged_failed} of 100 flagged students really failed.'
+        result = ('## Risk of failing\nThis student may fail and may need support.\n\n'
+                  f'In tests on unseen students, about **{flagged_failed} of 100** students with this result really failed.')
     else:
-        result = f'## Not flagged\nWhen tested on unseen students, about {not_flagged_failed} of 100 students who were not flagged still failed.'
-    result += (f'\n\nRisk score: **{score:.3f}** (flagged from 0.500). This is a score, not the chance of failing.'
-               f'\n\nOptional inputs used: **{used}**')
+        result = ('## Likely to pass\nThis student has a low risk of failing.\n\n'
+                  f'In tests on unseen students, about **{100 - not_flagged_failed} of 100** students with this result really passed.')
+    if 'G1' not in optional:
+        result += '\n\n**Without a mark, this result is a weak guess.** Add an earlier mark if you have one.'
+    if row['age'] >= 20:
+        result += '\n\n**Less sure for this age.** Only 14 of the 1,044 records in the data are from students aged 20 to 22.'
+    result += f'\n\nRisk score: **{score:.3f}** (0.500 or more means risk of failing). This is a score, not the chance of failing.'
 
-    # Show the real grade only if this is a real student and the answers were not changed
-    if real_student and all(real_student[name] == student[name] for name in all_features) \
-            and all(real_student[name] == student[name] for name in optional):
+    mark_text = f"used as {row['G1']} of 20" if 'G1' in row else 'not used'
+    subject_text = {'math': 'Maths', 'por': 'Portuguese'}.get(row.get('subject'), 'not used')
+    result += f'\n\nEarlier mark: **{mark_text}**. Subject: **{subject_text}**.'
+
+    # Show the real result only if this is a real student and the answers were not changed
+    if real_student and all(real_student[name] == row[name] for name in row):
         failed = real_student['G3'] < 10
         answer = 'correct' if failed == flagged else 'wrong'
         result += (f"\n\n### What really happened\nFinal grade: **{real_student['G3']} of 20** "
@@ -186,29 +235,49 @@ def predict(real_student, *values):
     return result
 
 
+# The data only has groups for study time, so a real student gets one number from inside the group
+study_example = {1: 1, 2: 3, 3: 7, 4: 12}
+
+
+def fill_form(row):
+    # Change one student from the data to form answers
+    real_student = {name: row[name] if name in categorical_features + ['subject'] else int(row[name])
+                    for name in all_features + ['subject', 'G1', 'G3']}
+    student = {**real_student, 'no_mark': False, 'mark': real_student['G1'], 'out_of': 20, 'pass_mark': 10}
+    student['studytime'] = study_example[real_student['studytime']]
+    return real_student, [student[name] for name in input_names]
+
+
 def load_real_student():
-    # Pick one random student from the test data and fill the form. G1 and G2 stay empty at first
-    row = test_df.sample(1).iloc[0]
-    number_names = basic_features + ['G1', 'G2']
-    real_student = {name: int(row[name]) if name in number_names else row[name] for name in input_names}
-    real_student['G3'] = int(row['G3'])
-    values = ['none' if name in ['G1', 'G2'] else real_student[name] for name in input_names]
-    message = (f"Real student loaded. Click **Check student**.\n\nTheir grades were G1 = **{real_student['G1']}** and "
-               f"G2 = **{real_student['G2']}**. Add them to see how the result changes.")
+    # Pick one random student from the test data
+    real_student, values = fill_form(test_df.sample(1).iloc[0])
+    message = (f"Real student loaded. Click **Check student**.\n\nTheir earlier mark was **{real_student['G1']} of 20**. "
+               "Tick **I don't have a mark yet** to see the result without it.")
     return [real_student] + values + [message]
 
 
-# The mixes shown in the All test students tab (all use subject)
+def show_mark(no_mark, mark, out_of, pass_mark):
+    # Hide the mark boxes if there is no mark. If there is one, show how the model will read it.
+    # 'hidden' keeps the boxes on the page. With visible=False the empty boxes come back as 0
+    text = ''
+    values = {'mark': mark, 'out_of': out_of, 'pass_mark': pass_mark}
+    if not no_mark and all(value is not None and not check_number(name, value) for name, value in values.items()):
+        if mark <= out_of and 0 < pass_mark < out_of:
+            text = (f'The model will use this as **{mark_to_20(mark, out_of, pass_mark)} of 20** (pass is 10). '
+                    'Please check the pass mark, because a wrong one can change the result.')
+    return gr.Row(visible='hidden' if no_mark else True), text
+
+
+# The models shown in the All test students tab (both use subject)
 shown_models = {
-    'No grades': ('subject',),
-    'With G1': ('subject', 'G1'),
-    'With G1, G2': ('subject', 'G1', 'G2'),
+    'No mark': ('subject',),
+    'With earlier mark': ('subject', 'G1'),
 }
 
 
 def make_test_summary():
     text = (f"The models have never seen these **{len(test_df)} records**. {test_df['fail'].sum()} of them failed.\n\n"
-            '| Model (with subject) | Failing students found | Correct flags | Accuracy |\n|---|---|---|---|\n')
+            '| Model (with subject) | Failing students found | Correct risk warnings | Accuracy |\n|---|---|---|---|\n')
     for model_name, optional in shown_models.items():
         flagged = get_risk(test_df, optional) >= 0.5
         failed = (test_df['fail'] == 1).values
@@ -221,64 +290,97 @@ def make_test_summary():
 def make_test_table():
     table = pd.DataFrame({
         'Subject': test_df['subject'].map({'math': 'Maths', 'por': 'Portuguese'}),
-        'Failures': test_df['failures'],
-        'G1': test_df['G1'],
-        'G2': test_df['G2'],
+        'Classes failed before': test_df['failures'],
+        'Earlier mark (of 20)': test_df['G1'],
     })
     for model_name, optional in shown_models.items():
-        table[model_name] = np.where(get_risk(test_df, optional) >= 0.5, 'Flagged', 'Not flagged')
-    table['G3'] = test_df['G3']
+        table[model_name] = np.where(get_risk(test_df, optional) >= 0.5, 'Risk of failing', 'Likely to pass')
+    table['Final grade (of 20)'] = test_df['G3']
     table['Result'] = np.where(test_df['fail'] == 1, 'Failed', 'Passed')
-    return table.sort_values('G3')
+    return table.sort_values('Final grade (of 20)')
 
 
-def make_dropdowns(inputs):
-    # The most common answer in the data is the default, optional inputs start empty
-    dropdowns = []
-    for name, (label, choices) in inputs.items():
-        if name in optional_features:
-            default = 'none'
-        elif name in basic_features:
-            default = int(train_df[name].mode()[0])
-        else:
-            default = train_df[name].mode()[0]
-        dropdowns.append(gr.Dropdown(choices, value=default, label=label, filterable=False, min_width=180))
-    return dropdowns
+def make_input(name):
+    # Every box starts empty, so the result never uses an answer the user did not give
+    if name in number_inputs:
+        label, info, *_ = number_inputs[name]
+        return gr.Number(value=None, label=label, info=info, minimum=0, min_width=180)
+    label, info, choices = choice_inputs[name]
+    if name in family_names:
+        return gr.Dropdown(choices, value=None, label=label, info=info, filterable=False, min_width=180)
+    return gr.Radio(choices, value=None, label=label, info=info, min_width=180)
 
+
+# Number boxes: no minus sign (or e, +), and scrolling the page does not change the number
+js = """
+() => {
+    document.addEventListener('beforeinput', (event) => {
+        if (event.target.type === 'number' && /[-+e]/i.test(event.data || '')) event.preventDefault();
+    }, true);
+    document.addEventListener('wheel', () => {
+        if (document.activeElement.type === 'number') document.activeElement.blur();
+    }, true);
+}
+"""
+
+# Keep the result on screen while filling the form on a computer
+css = """
+.gradio-container {overflow: clip !important;}
+@media (min-width: 900px) {.side {position: sticky; top: 16px; align-self: flex-start;}}
+"""
 
 with gr.Blocks(title='Student Early Warning') as demo:
     gr.Markdown('# Student Early Warning\n'
-                'Find students who may fail (final grade below 10 of 20) before any grades exist. '
-                'If you already know G1 or G2, add them for a better result. '
-                'It can help choose who to check first, but should not decide alone.')
+                'Fill in the form to check if a student may fail at the end of the year.\n\n'
+                '**This is a demo.** It learned only from students aged 15 to 22 in two schools in Portugal. '
+                'For any other school, the result is only a guide and should not decide anything alone.')
     real_student = gr.State()
+    form = {}
     with gr.Tab('Check one student'):
         with gr.Row():
-            with gr.Column(scale=2):
-                with gr.Accordion('Optional (leave empty if not known)', open=True):
+            with gr.Column(scale=5):
+                load_button = gr.Button('Load a real student (example)')
+                gr.Markdown('**Add an earlier mark for a much better result.** Subject and mark are optional. The other 10 fields are needed.')
+                with gr.Accordion('1. Earlier mark (optional, but helps most)', open=True):
+                    with gr.Row() as mark_row:
+                        for name in mark_names:
+                            form[name] = make_input(name)
+                    mark_note = gr.Markdown()
+                    form['no_mark'] = gr.Checkbox(label="I don't have a mark yet", info='Then the result is only a weak guess. A mark in the same subject helps most.')
+                with gr.Accordion('2. Student', open=True):
+                    form['subject'] = gr.Radio([('Maths', 'math'), ('Portuguese', 'por'), ('Other or skip', 'other')], value='other', label='Subject (optional)',
+                                               info='The model learned only from Maths and Portuguese, and Maths students failed more often (33% and 15%). '
+                                                    'For any other subject choose Other, and it will not be used.')
+                    # Three boxes in a row, so they line up on every screen
+                    for names in [study_numbers, ['higher', 'paid', 'schoolsup'], ['goout']]:
+                        with gr.Row():
+                            for name in names:
+                                form[name] = make_input(name)
+                with gr.Accordion('3. Family', open=True):
                     with gr.Row():
-                        dropdowns = make_dropdowns(optional_inputs)
-                with gr.Accordion('Main', open=True):
-                    with gr.Row():
-                        dropdowns += make_dropdowns(main_inputs)
-                with gr.Accordion('Family', open=True):
-                    with gr.Row():
-                        dropdowns += make_dropdowns(family_inputs)
-                with gr.Accordion('School and personal life', open=True):
-                    with gr.Row():
-                        dropdowns += make_dropdowns(other_inputs)
-            with gr.Column(scale=1):
-                load_button = gr.Button('Load a real student')
+                        for name in family_names:
+                            form[name] = make_input(name)
+            with gr.Column(scale=2, elem_classes='side'):
                 check_button = gr.Button('Check student', variant='primary')
                 output = gr.Markdown()
     with gr.Tab('All test students'):
         gr.Markdown(make_test_summary())
         gr.Dataframe(make_test_table(), interactive=False)
-    gr.Markdown('Trained only on Maths and Portuguese students from two schools in Portugal. '
-                'It is not tested on other subjects or schools. '
+    gr.Markdown('Your answers are used only for the result and this app does not save them. '
                 'Data: UCI Student Performance (Cortez and Silva, 2008), CC BY 4.0.')
-    load_button.click(load_real_student, outputs=[real_student] + dropdowns + [output])
-    check_button.click(predict, inputs=[real_student] + dropdowns, outputs=output)
+    inputs = [form[name] for name in input_names]
+    mark_inputs = [form[name] for name in ['no_mark'] + mark_names]
+    for mark_input in mark_inputs:
+        mark_input.change(show_mark, inputs=mark_inputs, outputs=[mark_row, mark_note], show_progress='hidden')
+    # Gradio starts empty number boxes with 0, so make them really empty when the page opens.
+    # This runs in the browser, so it does not wait for the server and never removes what the user typed
+    number_boxes = [form[name] for name in number_inputs]
+    demo.load(None, inputs=number_boxes, outputs=number_boxes, js='(...values) => values.map((value) => value === 0 ? null : value)')
+    load_button.click(load_real_student, outputs=[real_student] + inputs + [output])
+    # always_last: a click while the app is busy still counts, so the result is never from old answers
+    check_button.click(predict, inputs=[real_student] + inputs, outputs=output, trigger_mode='always_last')
 
 if __name__ == '__main__':
-    demo.launch()
+    # Gradio keeps old answers in the browser by default. Turn it off, because this is student data
+    os.environ['GRADIO_RUN_HISTORY'] = 'False'
+    demo.launch(css=css, js=js)
