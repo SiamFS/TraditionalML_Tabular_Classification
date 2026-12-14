@@ -1,147 +1,159 @@
-Traditional ML Tabular Classification
+# Student Performance Prediction
 
-**Research Summary: Transparent, Dual-Evaluation of Classical ML Models on Real Student Performance Data**
+Can we find students who may fail **before any grades exist**? This project compares 6 classical ML models on student data, builds an early warning model, and checks it against simple rules to see where ML really helps.
 
-This project presents a rigorous, fully reproducible study of five classical machine learning models—Decision Tree, SGD Classifier, SVM, Random Forest, and Naive Bayes—on the real-world Student Performance dataset. The primary goal is to provide an honest, data-driven comparison of these models for multi-class classification of final student grades (G3), binned into three classes. All results and metrics are strictly based on the actual data and code; no synthetic or fabricated results are included.
+![Gradio app: check one student](images/app.png)
 
-**A key contribution is the systematic dual evaluation of every model: each is trained and tested both on the original engineered features (32 total) and on a reduced set of 10 principal components (retaining 95% variance) via PCA. This enables a direct, transparent comparison of how dimensionality reduction impacts accuracy, weighted precision, recall, and the handling of class imbalance.**
+## Main results
 
-**Highlights and Real Findings:**
-- **End-to-End ML Pipeline:** Merges the raw Maths and Portuguese datasets (1044 rows), encodes categorical features, scales continuous features, and performs thorough correlation analysis. Data leakage is strictly avoided by splitting before preprocessing.
-- **Class Imbalance:** The real data is highly imbalanced (Class 0: 83, Class 1: 671, Class 2: 294). Class weights are used for all models that support them; no synthetic oversampling (e.g., SMOTE) is used, so results reflect the true challenge.
-- **Dimensionality Reduction:** PCA reduces the feature space from 32 to 10, retaining 95% of variance. The effect is measured for every model.
-- **Robust, Multi-Metric Evaluation:** For both with and without PCA, every model is evaluated on accuracy, weighted precision, weighted recall, and confusion matrices. All metrics are reported exactly as observed in the code.
-- **Final Comparison and Visualization:** The notebook concludes with a grouped bar plot comparing all models’ accuracy with and without PCA, plus additional plots (correlation heatmaps, class distribution, precision/recall bars, confusion matrices for all models and both feature sets).
-- **Reproducibility:** All code, methodology, and results are in a single notebook. Every step is documented and can be rerun for verification.
-
-**Key Results (from real code):**
-- **Without PCA:** Random Forest achieves the highest accuracy at 0.88, followed by Decision Tree at 0.86, SGD Classifier at 0.84, SVM at 0.81, and Naive Bayes at 0.75. Precision and recall closely match accuracy. All models struggle with the minority class (Class 0), even with class weights.
-- **With PCA:** Naive Bayes and Random Forest achieve 0.81 accuracy; SGD Classifier at 0.80; SVM at 0.79; Decision Tree drops to 0.77. The effect of PCA varies by model, with some improving (Naive Bayes) and others declining (Decision Tree).
-
-This work provides honest, practical insights into the real challenges of tabular ML research: the limits of class weighting, the nuanced effects of dimensionality reduction, and the need for rigorous, multi-metric evaluation. The findings and code are intended as a template for future research and applied projects in educational data mining and tabular ML, and all claims are supported by the actual data and results.
+- **Early warning:** without any grades, a tuned Random Forest finds **62%** of failing students, and 45% of its flags are correct. Once the first period grade is known, it finds **89%**.
+- **Grade prediction:** the best models reach 0.89 accuracy and 0.84 macro F1, but just copying the second period grade does the same. High accuracy here does not mean the model learned much.
+- **Fewer inputs:** 7 simple inputs work as well as all of them.
+- **Fair testing:** the same student is never in both train and test, and every score is an average of 25 tests.
 
 ## Dataset
 
-The dataset used is the "Student Performance" dataset from the UCI Machine Learning Repository (https://archive.ics.uci.edu/dataset/320/student+performance), also available on Kaggle (https://www.kaggle.com/datasets/whenamancodes/student-performance). It was donated by Paulo Cortez on November 26, 2014, and is licensed under Creative Commons Attribution 4.0 International (CC BY 4.0).
+[UCI Student Performance](https://archive.ics.uci.edu/dataset/320/student+performance): background, study habits and grades of students from two Portuguese secondary schools, in Maths (395 records) and Portuguese (649 records).
 
-### Overview
-- **Purpose**: Predict student performance in secondary education (high school) using demographic, social, and school-related features.
-- **Subject Area**: Social Science.
-- **Associated Tasks**: Classification and Regression.
-- **Feature Type**: Integer (mostly categorical encoded as integers).
-- **Instances**: 649 (original: 395 for Mathematics and 649 for Portuguese; merged in this project to 1044 after combining both subjects).
-- **Features**: 30 attributes plus the target variable (G3).
-- **Missing Values**: None.
-- **Data Collection**: Collected from two Portuguese schools (Gabriel Pereira 'GP' and Mousinho da Silveira 'MS') using school reports and questionnaires.
+- 1,044 records from about 656 students, with no missing values.
+- Final grade `G3` is from 0 to 20. `G1` and `G2` are the first and second period grades.
+- 230 records (22%) are fails, with `G3` below 10.
 
-### Key Features
-The dataset includes 30 features categorized as follows:
-- **Demographic**: school (GP/MS), sex (F/M), age (15-22), address (urban/rural), famsize (≤3 or >3), Pstatus (parents together/apart).
-- **Family Background**: Medu/Fedu (mother/father education: 0-none to 4-higher), Mjob/Fjob (mother/father job: teacher, health, services, at_home, other), guardian (mother/father/other).
-- **School-Related**: reason (choice of school: home, reputation, course, other), traveltime (1-<15min to 4->1hr), studytime (1-<2hrs to 4->10hrs), failures (past class failures: 0-4), schoolsup/famsup/paid (extra support/classes: yes/no), activities/nursery (extracurricular/nursery: yes/no), higher (wants higher education: yes/no), internet (home internet: yes/no).
-- **Social/Health**: romantic (relationship: yes/no), famrel (family relationships: 1-very bad to 5-excellent), freetime (free time: 1-very low to 5-very high), goout (going out: 1-very low to 5-very high), Dalc/Walc (workday/weekend alcohol: 1-very low to 5-very high), health (current health: 1-very bad to 5-very good), absences (school absences: 0-93).
-- **Grades**: G1 (first period grade: 0-20), G2 (second period grade: 0-20).
+![Who fails: by past failures and by subject](images/who_fails.png)
 
-### Target Variable
-- **G3**: Final grade (numeric: 0-20), strongly correlated with G1 and G2 (first and second period grades). In this project, G3 is binned into 3 classes using KBinsDiscretizer (uniform strategy) for multi-class classification.
+Students with past failures fail much more often, and more students fail Maths than Portuguese. These are also the two most important features for the model.
 
-### Source and Citation
-- **Creators**: Paulo Cortez.
-- **DOI**: 10.24432/C5TG7T.
-- **Introductory Paper**: "Using data mining to predict secondary school student performance" by P. Cortez and A. M. G. Silva (2008), Proceedings of 5th Annual Future Business Technology Conference.
-- **Data is real and publicly available, with no synthetic additions**.
+## How it works
 
-## Methodology
+```mermaid
+flowchart LR
+    A[Maths and Portuguese data] --> B[Find the same student in both files]
+    B --> C[Split by student]
+    C --> D[Scale and encode<br/>fit on train only]
+    D --> E[Tune and train models]
+    E --> F[Test on unseen students]
+    F --> G[Compare with simple rules]
+    F -. repeat 25 times .-> C
+```
 
-### Data Preprocessing
-- Merged Maths and Portuguese datasets.
-- Handled categorical features with ordinal encoding.
-- Scaled continuous features (age, absences, G1, G2) using StandardScaler.
-- Checked correlations; kept all features as correlations were below 85%, and G1/G2 are logically related to G3.
-
-### Train-Test Split
-- 70-30 split performed before any preprocessing to avoid data leakage.
-- Encoding, scaling, and target binning fitted only on training data.
-
-### Class Imbalance Handling
-- The dataset is imbalanced: Class 0 (83 samples), Class 1 (671 samples), Class 2 (294 samples).
-- Implemented class weights ('balanced') for Decision Tree, SGD, SVM, and Random Forest to penalize misclassifications of minority classes.
-- Naive Bayes does not support class weights, so left unchanged.
-
-### Dimensionality Reduction
-- Applied PCA with 95% variance retention, reducing features from 32 to 10.
-- PCA fitted on training data only.
-
-PCA (Principal Component Analysis) is a dimensionality reduction technique that transforms correlated features into uncorrelated principal components ordered by variance explained. It improves performance for some ML models but not others due to how different algorithms handle features:
-
-- **Models that Benefit from PCA**:
-  - **Naive Bayes**: Improved from 0.75 to 0.81 with PCA, as reduced features may lessen the impact of feature dependencies violating the independence assumption.
-  - **Random Forest**: Dropped slightly from 0.88 to 0.81 but still strong, benefiting from reduced noise and faster training on fewer features. As an ensemble method, it averages predictions from multiple trees, making it relatively robust to feature reduction.
-
-- **Models that Perform Worse with PCA**:
-  - **Decision Tree**: Accuracy dropped significantly from 0.86 to 0.77 with PCA, as tree-based models can overfit or lose interpretability on reduced features. Decision trees split on individual features, and PCA's linear combinations make splits less meaningful.
-  - **SVM**: Accuracy dropped from 0.81 to 0.79 with PCA, as it handles the reduced dimensionality but may lose some discriminative power from original features.
-  - **SGD Classifier**: Accuracy dropped slightly from 0.84 to 0.80, as linear models can be sensitive to PCA's feature transformations, altering the optimization path.
-
-- **Why PCA Helps or Hurts**: PCA is most beneficial for models sensitive to high dimensions or multicollinearity (like Random Forest and Naive Bayes in this case), but can hurt models relying on feature relationships or interpretability (like Decision Tree and SVM). In our case, PCA reduced 32 features to 10 while retaining 95% variance, improving Naive Bayes but degrading Decision Tree significantly.
-
-### Models Trained
-- Decision Tree
-- SGD Classifier
-- Support Vector Machine (linear kernel)
-- Random Forest
-- Naive Bayes
-
-Each model trained on original features and PCA-transformed features.
-
-### Evaluation Metrics
-- Accuracy
-- Weighted Precision and Recall
-- Confusion Matrices
+- **No student in both train and test.** Many students are in both files. They are matched by their answers, and the data is split by student.
+- **No preprocessing leakage.** Scaling, one-hot encoding and PCA are fit on training data only.
+- **Repeated cross-validation.** 5 folds repeated 5 times with different splits.
+- **Models:** Decision Tree, SGD, SVM, Random Forest, Naive Bayes and Gradient Boosting. All except Naive Bayes use balanced class weights.
+- **Tuning:** grid search inside each training fold, so the test data is never used to pick settings.
+- **Absences are not used for early warning.** They add up during the year, and all 53 students with a final grade of 0 have 0 absences, which gives the answer away.
+- **School is not used for early warning,** because the model should not depend on one school.
 
 ## Results
 
-### Accuracies (Exact values from notebook execution)
-- **Without PCA**:
-  - Decision Tree: 0.86
-  - SGD Classifier: 0.84
-  - SVM: 0.81
-  - Random Forest: 0.88
-  - Naive Bayes: 0.75
+### Part 1: Compare models
 
-- **With PCA**:
-  - Decision Tree: 0.77
-  - SGD Classifier: 0.80
-  - SVM: 0.79
-  - Random Forest: 0.81
-  - Naive Bayes: 0.81
+Target: final grade as low 0-6 (81 records), mid 7-13 (669) or high 14-20 (294). All features, including `G1` and `G2`, without PCA:
 
-### Additional Metrics
-For both with and without PCA, weighted precision and recall closely matched accuracy for all models. Confusion matrices showed that all models struggled with the minority class (Class 0), even with class weights, highlighting the persistent challenge of imbalance.
+| Model | Accuracy | Macro F1 |
+|---|---|---|
+| Copy `G2` (no model) | 0.90 | 0.84 |
+| Gradient Boosting | 0.89 | 0.84 |
+| Random Forest | 0.89 | 0.84 |
+| Decision Tree | 0.85 | 0.78 |
+| SVM | 0.83 | 0.76 |
+| SGD | 0.83 | 0.76 |
+| Naive Bayes | 0.65 | 0.62 |
 
-PCA has varied effects on performance: it improved Naive Bayes (from 0.75 to 0.81), maintained Random Forest reasonably (0.88 to 0.81), but significantly degraded Decision Tree (0.86 to 0.77) and slightly hurt SVM (0.81 to 0.79) and SGD Classifier (0.84 to 0.80).
+![Macro F1 of all models](images/model_comparison.png)
 
-## Discussion
+- The best models only match copying `G2`, so most of the score comes from that one feature.
+- Without `G1`, `G2` and absences, the best macro F1 drops to 0.48.
+- PCA clearly helps only Naive Bayes.
 
-- **Model Selection and Performance**: Random Forest achieved the highest accuracy without PCA (0.88) and remained competitive with PCA (0.81, tied with Naive Bayes), due to its ensemble nature handling noise and imbalance well. Decision Tree performed well without PCA (0.86) but suffered the most with PCA (0.77), as tree-based models struggle with PCA's linear feature combinations that reduce interpretability and optimal splits. SVM performed moderately (0.81 without, 0.79 with), benefiting from scaling but slightly sensitive to PCA's dimensionality reduction. Naive Bayes, surprisingly, improved with PCA (0.75 to 0.81), likely because PCA's uncorrelated components better satisfy the model's independence assumption. SGD Classifier was consistent but dropped slightly (0.84 to 0.80), as linear models are affected by PCA's feature space transformation.
+### Part 2: Early warning
 
-- **Evaluation Beyond Accuracy**: We used weighted precision, recall, and confusion matrices to assess performance across classes. This revealed the limitations of class weights, as minority classes (especially Class 0 with only 83 samples) still exhibited low recall and precision, highlighting the persistent challenge of severe imbalance despite weighting.
+Target: fail, `G3` below 10. No `G1`, `G2`, absences or school. Recall is the share of failing students found. Precision is the share of flags that are correct.
 
-- **Real Data vs. Synthetic**: By using class weights instead of SMOTE, we maintained all real student data, ensuring authenticity. This addressed concerns about "fake" training data feeling unrealistic.
+| Model | Recall | Precision | F1 |
+|---|---|---|---|
+| **Random Forest (tuned)** | 0.62 | 0.45 | 0.52 |
+| SVM (default) | 0.69 | 0.41 | 0.52 |
+| Gradient Boosting (tuned) | 0.66 | 0.41 | 0.51 |
+| Simple rule: Maths or past failure | 0.78 | 0.36 | 0.49 |
+| Random Forest (default) | 0.43 | 0.52 | 0.47 |
 
-- **Overall Insights**: ML projects require careful preprocessing, domain-aware decisions, and comprehensive evaluation. Class imbalance and dimensionality reduction need tailored approaches, and model performance depends on data characteristics and assumptions.
+![Recall and precision before and after tuning](images/early_warning_tuning.png)
 
-## Future Work
+- Tuned Random Forest and default SVM have almost the same F1. I use Random Forest because more of its flags are correct.
+- Tuning raises Random Forest recall from 0.43 to 0.62.
+- The model is a little better than the simple rule. When both flag the same number of students, the model finds 80% of failing students and the rule finds 78%.
+- Accuracy is 0.75, but always guessing "pass" gets 0.78 and finds no failing students. That is why I look at recall and precision.
 
-The class imbalance is partially addressed with class weights, but minority classes still underperform in some metrics. To fully fix this:
-- Implement SMOTE or ADASYN for oversampling synthetic minorities. SMOTE (Synthetic Minority Oversampling Technique) generates synthetic samples by interpolating between minority class instances, creating more balanced training data without duplicating existing samples. ADASYN is similar but focuses on harder-to-learn samples. These could improve recall for Class 0 (83 samples) by creating diverse synthetic examples.
-- Try ensemble methods like Balanced Random Forest, which combines undersampling with Random Forest for better minority handling.
-- Explore cost-sensitive learning with custom cost matrices to penalize minority misclassifications more heavily.
-- Add cross-validation for robust evaluation and hyperparameter tuning.
-- Experiment with other imbalance techniques like undersampling majorities or combining over/under sampling.
+<p align="center">
+  <img src="images/confusion_final_model.png" alt="Confusion matrix of the tuned Random Forest" width="42%">
+  <img src="images/early_warning_drivers.png" alt="Most important features" width="56%">
+</p>
 
-## How to Run
+In one full round of tests, the model finds 140 of 230 failing students and gives 167 false alarms. Past failures and subject are the most important features.
 
-1. Clone the repo.
-2. Run the notebook `TraditionalML_tabular_classification.ipynb` in Google Colab (recommended, as it includes Colab-specific setup).
+### Part 3: Fewer inputs
 
+The same tuned Random Forest with all inputs or only 7: past failures, age, study time, going out, wants higher education, school support and paid classes.
+
+| Inputs | Recall | Precision | F1 |
+|---|---|---|---|
+| All inputs + subject (Part 2) | 0.62 | 0.45 | 0.52 |
+| All inputs | 0.53 | 0.46 | 0.49 |
+| 7 inputs + subject | 0.67 | 0.44 | 0.53 |
+| 7 inputs | 0.57 | 0.48 | 0.52 |
+
+- 7 inputs work as well as all inputs, so the other inputs add very little.
+- Subject helps find more failing students, with more false alarms. Among 361 students who took both subjects, 32% failed Maths and 8% failed Portuguese.
+
+### When grades are known
+
+![Model and simple rules, with and without grades](images/with_grades_early_warning.png)
+
+The simple rules are: Maths or past failure (no grades), `G1` below 10, and `G2` below 10. Grades help a lot, but the simple rules then score about the same as the model (F1 0.72 and 0.73 with `G1`, 0.82 and 0.81 with `G2`). So the model is most useful before the grades exist.
+
+## Limitations
+
+- Without grades, more than half of the flags are wrong, so the model can help teachers choose who to check first, but should not decide alone.
+- The data is from two schools and two subjects only.
+- The 7 inputs were picked after seeing results on the same data, so their scores can be a little too good.
+- There is no student ID in the data, so matching students between the two files is approximate.
+
+## How to run
+
+```bash
+git clone https://github.com/SiamFS/TraditionalML_Tabular_Classification.git
+cd TraditionalML_Tabular_Classification
+pip install -r requirements.txt
+```
+
+**Notebook:** the first run downloads the dataset into `data/`. The full notebook takes about 10 minutes.
+
+```bash
+jupyter notebook TraditionalML_tabular_classification.ipynb
+```
+
+**App:** open http://127.0.0.1:7860 after it starts.
+
+```bash
+python app.py
+```
+
+- Click **Load a real student** to test a student the models have never seen, or fill in the details yourself.
+- Subject, `G1` and `G2` are optional. The app uses a separate model for each mix of optional inputs.
+- The **All test students** tab compares every test prediction with the real grade.
+
+## Files
+
+| File | What it is |
+|---|---|
+| `TraditionalML_tabular_classification.ipynb` | Data checks, model comparison, tuning and results |
+| `app.py` | Gradio app for early warning |
+| `images/` | Plots from the notebook and the app screenshot |
+| `requirements.txt` | Python packages |
+
+The [Kaggle copy](https://www.kaggle.com/datasets/whenamancodes/student-performance) of this dataset repeats four rows, so this project uses the UCI files.
+
+## Citation
+
+P. Cortez and A. M. G. Silva, "Using Data Mining to Predict Secondary School Student Performance", Proc. 5th Future Business Technology Conference (FUBUTEC), 2008. Dataset DOI: [10.24432/C5TG7T](https://doi.org/10.24432/C5TG7T), licensed under CC BY 4.0.
