@@ -2,7 +2,9 @@
 
 Can we find students who may fail **before any grades exist**? This project compares 6 classical ML models on student data, builds an early warning model, and checks it against simple rules to see where ML really helps.
 
-![Gradio app: check one student](images/app.png)
+**[Try the live app on Hugging Face](https://huggingface.co/spaces/SiamFS/student-early-warning)** (if it is asleep, it needs a moment to start)
+
+[![Gradio app: check one student](images/app.png)](https://huggingface.co/spaces/SiamFS/student-early-warning)
 
 ## Main results
 
@@ -133,7 +135,7 @@ pip install -r requirements.txt
 jupyter notebook TraditionalML_tabular_classification.ipynb
 ```
 
-**App:** open http://127.0.0.1:7860 after it starts.
+**App:** use the [live app](https://huggingface.co/spaces/SiamFS/student-early-warning), or run it on your computer and open http://127.0.0.1:7860.
 
 ```bash
 python app.py
@@ -141,7 +143,10 @@ python app.py
 
 - Click **Load a real student** to test a student the models have never seen, or fill in the details yourself.
 - Subject, `G1` and `G2` are optional. The app uses a separate model for each mix of optional inputs.
+- The first run trains the models and saves them in `models.joblib`.
 - The **All test students** tab compares every test prediction with the real grade.
+
+![Gradio app: all test students](images/app_test_students.png)
 
 ## Files
 
@@ -149,7 +154,7 @@ python app.py
 |---|---|
 | `TraditionalML_tabular_classification.ipynb` | Data checks, model comparison, tuning and results |
 | `app.py` | Gradio app for early warning |
-| `images/` | Plots from the notebook and the app screenshot |
+| `images/` | Plots from the notebook and the app screenshots |
 | `requirements.txt` | Python packages |
 
 The [Kaggle copy](https://www.kaggle.com/datasets/whenamancodes/student-performance) of this dataset repeats four rows, so this project uses the UCI files.

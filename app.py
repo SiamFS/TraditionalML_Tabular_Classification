@@ -3,6 +3,7 @@ import os
 import itertools
 import zipfile
 import urllib.request
+import joblib
 import numpy as np
 import pandas as pd
 import gradio as gr
@@ -66,20 +67,30 @@ def make_model(optional):
     return Pipeline([('preprocess', preprocess), ('model', rf_model)])
 
 
-# Train on 80% of the students and keep 20% to test, so the models never see the test students
 merge_df = load_data()
 merge_df['fail'] = (merge_df['G3'] < 10).astype(int)
-cv = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
-train_index, test_index = next(cv.split(merge_df, merge_df['fail'], find_student_id(merge_df)))
-train_df = merge_df.iloc[train_index]
+
+# models.joblib has the trained models and the test students. Delete this file to train again
+saved = joblib.load('models.joblib') if os.path.exists('models.joblib') else None
+if saved:
+    test_index = saved['test_index']
+else:
+    # Train on 80% of the students and keep 20% to test, so the models never see the test students
+    cv = StratifiedGroupKFold(n_splits=5, shuffle=True, random_state=42)
+    train_index, test_index = next(cv.split(merge_df, merge_df['fail'], find_student_id(merge_df)))
+train_df = merge_df.drop(index=test_index)
 test_df = merge_df.iloc[test_index].reset_index(drop=True)
 
 # One model for every mix of optional inputs, for example no grades, only G1, or subject + G1 + G2
-models = {}
-for size in range(len(optional_features) + 1):
-    for optional in itertools.combinations(optional_features, size):
-        models[optional] = make_model(optional)
-        models[optional].fit(train_df[all_features + list(optional)], train_df['fail'])
+if saved:
+    models = saved['models']
+else:
+    models = {}
+    for size in range(len(optional_features) + 1):
+        for optional in itertools.combinations(optional_features, size):
+            models[optional] = make_model(optional)
+            models[optional].fit(train_df[all_features + list(optional)], train_df['fail'])
+    joblib.dump({'models': models, 'test_index': test_index}, 'models.joblib', compress=3)
 
 # Average of 25 tests: (how many of 100 flagged students failed, how many of 100 not flagged students failed)
 test_results = {
@@ -159,9 +170,9 @@ def predict(real_student, *values):
     used = ' + '.join(optional) if optional else 'none'
 
     if flagged:
-        result = f'## Flagged: may need support\nIn our tests, about {flagged_failed} of 100 flagged students really failed.'
+        result = f'## Flagged: may need support\nWhen tested on unseen students, about {flagged_failed} of 100 flagged students really failed.'
     else:
-        result = f'## Not flagged\nIn our tests, about {not_flagged_failed} of 100 students who were not flagged still failed.'
+        result = f'## Not flagged\nWhen tested on unseen students, about {not_flagged_failed} of 100 students who were not flagged still failed.'
     result += (f'\n\nRisk score: **{score:.3f}** (flagged from 0.500). This is a score, not the chance of failing.'
                f'\n\nOptional inputs used: **{used}**')
 
