@@ -1,5 +1,7 @@
 # Student Performance Prediction
 
+[![Test and deploy](https://github.com/SiamFS/TraditionalML_Tabular_Classification/actions/workflows/deploy.yml/badge.svg)](https://github.com/SiamFS/TraditionalML_Tabular_Classification/actions/workflows/deploy.yml)
+
 Can we find students who may fail **before any grades exist**? This project compares 6 classical ML models on student data, builds an early warning model, and checks it against simple rules to see where ML really helps.
 
 **[Try the live app on Hugging Face](https://huggingface.co/spaces/SiamFS/student-early-warning)** (if it is asleep, it needs a moment to start). It is a demo: the model learned only from two schools in Portugal.
@@ -270,12 +272,34 @@ python app.py
 
 ![Gradio app: all test students](images/app_test_students.png)
 
+## Tests and deploy
+
+```mermaid
+flowchart LR
+    A[Push to main] --> B[Train the 4 models]
+    B --> C[Run the tests]
+    C -- pass --> D[Update the live app]
+    C -- fail --> E[Live app stays the same]
+```
+
+GitHub Actions runs this on every push to main. The tests check wrong inputs, the mark conversion, that no student is in both train and test, and that the models still find most failing students.
+
+To run the tests on your computer:
+
+```bash
+pip install pytest
+python -m pytest
+```
+
 ## Files
 
 | File | What it is |
 |---|---|
 | `TraditionalML_tabular_classification.ipynb` | Data checks, model comparison, tuning and results |
 | `app.py` | Gradio app for early warning |
+| `tests/` | Tests for the app and the models |
+| `huggingface/` | Files for the live app and the script that updates it |
+| `.github/workflows/` | Runs the tests and updates the live app |
 | `images/` | Plots from the notebook and the app screenshots |
 | `requirements.txt` | Python packages |
 
