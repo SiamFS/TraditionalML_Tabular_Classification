@@ -128,10 +128,10 @@ choice_inputs = {
     'higher': ('Wants higher education', None, yes_no),
     'paid': ('Extra paid classes in this subject', None, yes_no),
     'schoolsup': ('Extra support from school', None, yes_no),
-    'goout': ('Going out with friends', 'Rating: 1 = very little, 5 = very often', rating),
-    'guardian': ('Main guardian', 'Who mainly takes care of the student', [('Mother', 'mother'), ('Father', 'father'), ('Other', 'other')]),
-    'Medu': ("Mother's education", 'Highest level finished', education),
-    'Fedu': ("Father's education", 'Highest level finished', education),
+    'goout': ('Going out with friends', 'Rating: 1 = never or very little, 5 = very often', rating),
+    'guardian': ('Main guardian', 'If both, choose the one who does more', [('Mother', 'mother'), ('Father', 'father'), ('Other', 'other')]),
+    'Medu': ("Mother's education", 'Highest level, or your best guess', education),
+    'Fedu': ("Father's education", 'Highest level, or your best guess', education),
 }
 family_names = ['guardian', 'Medu', 'Fedu']
 input_names = ['no_mark'] + mark_names + ['subject'] + study_numbers + list(choice_inputs)
