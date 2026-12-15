@@ -323,10 +323,11 @@ js = """
 }
 """
 
-# Keep the result on screen while filling the form on a computer
+# Keep the result on screen while filling the form on a computer.
+# !important is needed, because on Hugging Face the Gradio styles load after this one
 css = """
 .gradio-container {overflow: clip !important;}
-@media (min-width: 900px) {.side {position: sticky; top: 16px; align-self: flex-start;}}
+@media (min-width: 900px) {.side {position: sticky !important; top: 16px; align-self: flex-start;}}
 """
 
 with gr.Blocks(title='Student Early Warning') as demo:
